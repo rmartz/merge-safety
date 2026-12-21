@@ -79,8 +79,10 @@ describe('checkOutput', () => {
     const d = evaluateMergeSafety(stale());
     const { title, summary } = checkOutput(d);
     expect(title).toBe(d.title);
-    expect(summary).toMatch(/^merge-safety found nothing broken in this PR's code or CI\./);
-    expect(summary).toContain('only stops the PR from merging out of process');
+    expect(summary).toMatch(
+      /^This check is not reporting anything broken in this PR's code or CI\./,
+    );
+    expect(summary).toContain('It only stops the PR from merging out of process');
     expect(summary).toContain('To clear it, update the branch');
     expect(summary).toContain(`- ${d.reasons[0]}`);
   });
@@ -93,7 +95,7 @@ describe('checkOutput', () => {
         end_line: 1,
         annotation_level: 'notice',
         title: 'Update required: merge hold, not a CI failure',
-        message: expect.stringMatching(/nothing broken.*update the branch/),
+        message: expect.stringMatching(/not reporting anything broken.*update the branch/),
       },
     ]);
   });
@@ -106,7 +108,7 @@ describe('checkOutput', () => {
     const output = checkOutput(evaluateMergeSafety(facts));
     expect(output).not.toHaveProperty('annotations');
     expect(output.title).not.toContain('merge hold');
-    expect(output.summary).not.toContain('nothing broken');
+    expect(output.summary).not.toContain('not reporting anything broken');
   });
 
   it('says this PR did not cause a red base, even when a conflict takes the title', () => {

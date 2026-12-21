@@ -184,7 +184,7 @@ describe('runEvaluate', () => {
     expect(check?.conclusion).toBe('action_required');
     expect(check?.output).toMatchObject({
       title: 'Update required: merge hold, not a CI failure',
-      summary: expect.stringMatching(/^merge-safety found nothing broken/),
+      summary: expect.stringMatching(/^This check is not reporting anything broken/),
       annotations: [{ annotation_level: 'notice' }],
     });
     // The job itself stays green, so the hold is the only red entry.

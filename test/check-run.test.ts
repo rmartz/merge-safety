@@ -65,7 +65,11 @@ describe('postCheck', () => {
     expect(argv.join(' ')).toContain(
       `repos/o/r/commits/headsha/check-runs?check_name=${MERGE_SAFETY_CHECK_NAME}&filter=all`,
     );
-    expect(argv.join(' ')).toContain('select(.status != "completed")');
+    // A run without an output title is the caller's own Actions job, which GitHub won't
+    // let us update (it adds a failure annotation to the job instead).
+    expect(argv.at(-1)).toBe(
+      '.check_runs[] | select(.status != "completed" and .output.title != null) | .id',
+    );
   });
 
   it('completes the pending run in place instead of creating a sibling (#61)', async () => {
@@ -139,7 +143,7 @@ describe('postCheck', () => {
   });
 
   it('completes a run left in_progress (by invalidate or an earlier release) as a hold', async () => {
-    respond('7 0\n');
+    respond('7\n');
     await postCheck(REPO, 'headsha', HOLD, 'action_required');
     expect(posts()).toHaveLength(0);
     expect(JSON.parse(patches()[0]!.stdin!)).toMatchObject({
@@ -147,17 +151,6 @@ describe('postCheck', () => {
       conclusion: 'action_required',
       output: HOLD,
     });
-  });
-
-  it('never appends to a run that already carries annotations', async () => {
-    // GitHub appends a PATCH's annotations rather than replacing them.
-    respond('7 1\n8 0\n');
-    await postCheck(REPO, 'headsha', HOLD, 'action_required');
-    const outputs = patches().map(
-      (c) => (JSON.parse(c.stdin!) as { output: Record<string, unknown> }).output,
-    );
-    expect(outputs).toEqual([{ title: HOLD.title, summary: HOLD.summary }, HOLD]);
-    expect(lookups()[0]!.argv.join(' ')).toContain('.output.annotations_count');
   });
 
   it('ignores malformed lookup lines', async () => {

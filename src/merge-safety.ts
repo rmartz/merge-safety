@@ -51,10 +51,8 @@
  * **Base health** is a third, PR-independent axis: when the base branch's own CI
  * is failing, merging anything but a fix onto it only compounds a broken base, so
  * a PR is held **unless it is a hotfix** (the `hotfix` label is the escape hatch
- * that lets the fix for broken main through). "Failing CI" is read expansively —
- * any failing GitHub Actions run on the base counts — but a failing *deploy* does
- * not: a red deploy under green Actions is likelier an external/environmental
- * fault no code change can fix, so it must not wedge the whole merge queue.
+ * that lets the fix for broken main through). Which failing base checks count is
+ * decided in `base-health.ts`.
  *
  * **The breaking verdict reads the title and the diff, never a label** (#82).
  * `prIsBreaking` is the PR title's `!` marker or a breaking signal in the PR's own
@@ -205,7 +203,8 @@ export type MergeSafetyConclusion = 'success' | 'failure' | 'action_required';
 
 /**
  * The hold's title. Fleet tooling matches the `Update required` prefix and the phrase
- * `merge hold, not a CI failure`, so both are contract, like the check-run name.
+ * `merge hold, not a CI failure` (ignoring case), so both are contract, like the
+ * check-run name.
  */
 export const UPDATE_REQUIRED_TITLE = 'Update required: merge hold, not a CI failure';
 

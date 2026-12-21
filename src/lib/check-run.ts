@@ -43,26 +43,23 @@ export interface CheckOutput {
 /**
  * A verdict's conclusion, or `pending`: an incomplete (`in_progress`) run with no
  * conclusion, which blocks the merge until a verdict replaces it. Only invalidate's
- * "Re-evaluating" mark uses `pending`, so it always means a verdict is coming.
+ * "Re-evaluating" mark uses `pending`, so it always means an evaluation was requested.
  */
 export type CheckConclusion = MergeSafetyConclusion | 'pending';
 
-interface OpenCheckRun {
-  id: number;
-  annotationCount: number;
-}
-
 /**
- * The head SHA's `merge-safety` runs that are not yet completed, or
- * `null` when they cannot be read. `check_name` is an exact match, so workflow-job
- * runs (`merge-safety / Evaluate one PR`) never qualify; `filter=all` (not
+ * The ids of the head SHA's `merge-safety` runs that are not yet completed, or
+ * `null` when they cannot be read. Only a run with an output title is one this package
+ * posted: the caller's workflow **job** is often named `merge-safety` too, but has no
+ * title. GitHub refuses to let `GITHUB_TOKEN` update a job's run, and adds a failure
+ * annotation to the job for each attempt. `filter=all` (not
  * `latest`) so orphans left by earlier versions are swept up too.
  */
-async function openCheckRuns(
+async function openCheckRunIds(
   repo: string,
   headSha: string,
   cwd?: string,
-): Promise<OpenCheckRun[] | null> {
+): Promise<number[] | null> {
   const out = await ghCall(
     {
       argv: [
@@ -71,7 +68,7 @@ async function openCheckRuns(
         '--paginate',
         `repos/${repo}/commits/${headSha}/check-runs?check_name=${encodeURIComponent(MERGE_SAFETY_CHECK_NAME)}&filter=all`,
         '--jq',
-        '.check_runs[] | select(.status != "completed") | "\\(.id) \\(.output.annotations_count)"',
+        '.check_runs[] | select(.status != "completed" and .output.title != null) | .id',
       ],
     },
     null,
@@ -80,11 +77,8 @@ async function openCheckRuns(
   if (out === null) return null;
   return out
     .split('\n')
-    .map((l) => {
-      const [id, annotationCount] = l.trim().split(' ').map(Number);
-      return { id: id ?? 0, annotationCount: annotationCount || 0 };
-    })
-    .filter(({ id }) => Number.isInteger(id) && id > 0);
+    .map((l) => Number(l.trim()))
+    .filter((id) => Number.isInteger(id) && id > 0);
 }
 
 /** GitHub rejects a commit-status description longer than this. */
@@ -148,9 +142,10 @@ async function postStatus(
  * checks list never costs the PR its verdict. The same verdict is then mirrored to
  * the `merge-safety` commit status (#73).
  *
- * GitHub **appends** a PATCH's annotations to the run's existing ones, so an update
- * sends them only to a run that has none. Two overlapping evaluations that both read
- * the run before either updates it can still leave a duplicate, which is harmless.
+ * GitHub **appends** a PATCH's annotations to the run's existing ones. They don't pile
+ * up, because a completed run is never updated: re-posting a verdict creates a new run.
+ * Two overlapping evaluations that both find the same open run can still leave a
+ * duplicate on it, which is harmless.
  */
 export async function postCheck(
   repo: string,
@@ -172,18 +167,14 @@ async function postCheckRun(
 ): Promise<void> {
   const state =
     conclusion === 'pending'
-      ? { status: 'in_progress' }
-      : { status: 'completed', conclusion, completed_at: new Date().toISOString() };
-  const { title, summary } = output;
+      ? { status: 'in_progress', output }
+      : { status: 'completed', conclusion, completed_at: new Date().toISOString(), output };
   let updated = false;
-  for (const { id, annotationCount } of (await openCheckRuns(repo, headSha, cwd)) ?? []) {
+  for (const id of (await openCheckRunIds(repo, headSha, cwd)) ?? []) {
     const out = await ghCall(
       {
         argv: ['gh', 'api', '-X', 'PATCH', `repos/${repo}/check-runs/${id}`, '--input', '-'],
-        stdin: JSON.stringify({
-          ...state,
-          output: annotationCount > 0 ? { title, summary } : output,
-        }),
+        stdin: JSON.stringify(state),
       },
       null,
       { cwd },
@@ -200,7 +191,6 @@ async function postCheckRun(
         name: MERGE_SAFETY_CHECK_NAME,
         head_sha: headSha,
         ...state,
-        output,
       }),
     },
     null,

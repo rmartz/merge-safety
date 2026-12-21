@@ -57,7 +57,9 @@ The `merge-safety` check-run ends in one of three states:
 
 Before a verdict, the check can also be **pending** (`in_progress`, status
 `pending`, title `Re-evaluating`): `invalidate` marked the PR after its base moved
-and dispatched its `evaluate`. Pending only ever means that a verdict is coming.
+and requested a new evaluation. Pending never means a finished verdict. If that
+evaluation is lost (the dispatch failed, or a transient error cancelled the run), the
+mark stays until the PR's next event, so tooling should still limit how long it waits.
 
 The commit status carries the title as its description, cut to GitHub's
 140-character limit.
@@ -86,12 +88,14 @@ GitHub and `gh pr checks` still group `action_required` with failures, and commi
 statuses have no such state, so a hold's status is a plain `failure`. The output
 therefore says what it is wherever a reader may look:
 
-- The title, and so the status description, contains the exact phrase
-  **`merge hold, not a CI failure`**. The fleet's other gate, `pr-policy`, shares this
-  phrase, so tooling can recognize any hold by it. The `Update required` prefix says
-  which hold it is. Both are part of the contract.
-- The summary opens by saying that nothing in the PR is broken and that updating the
-  branch clears the hold, then lists why the update is needed.
+- The title, and so the status description, contains the phrase
+  **`merge hold, not a CI failure`**. It is the fleet's shared phrase for a hold from any
+  gate, so tooling can recognize one by it (ignore case: another gate may start its title
+  with it). The `Update required` prefix says which hold it is. Both are part of the
+  contract.
+- The summary opens by saying that the check is not reporting anything broken and that
+  updating the branch clears the hold, then lists why the update is needed. It speaks only
+  for this check: merge-safety doesn't read the PR's own CI, which may be failing too.
 - A `notice` annotation repeats that. It is attached to the path `.github`, because the
   Checks API requires a path and this one belongs to no file.
 
@@ -114,9 +118,6 @@ for a verdict that had already been given, often until their timeout. Telling th
 apart needed the title, which every consumer had to know to read. A completed check ends
 the wait everywhere, at the cost of showing as failing, and the wording above covers that
 cost.
-
-Releases before this change left held PRs `in_progress`. The next evaluation of such a
-head [completes that run in place](#one-run-per-head-completed-in-place).
 
 ## The commit status is what the gate relies on
 
@@ -165,13 +166,16 @@ run at a time.
 
 A few details:
 
-- The lookup matches the exact name `merge-safety`, so the reusable workflow's own
-  job entries (`merge-safety / Evaluate one PR`) are never touched.
+- The lookup matches the exact name `merge-safety` and skips runs with no output title.
+  Those are the caller's own workflow job, which is often named `merge-safety` too.
+  GitHub refuses to let `GITHUB_TOKEN` update it, and adds a failure annotation to the
+  job for each attempt.
 - It checks every run on the head, not just the latest, so orphans that earlier
   versions left behind are completed the next time the PR is evaluated.
-- GitHub **appends** the annotations in an update to those the run already has, so an
-  update sends the hold's annotation only to a run that has none. Two evaluations
-  overlapping on the same open run can still leave a harmless duplicate.
+- GitHub **appends** the annotations in an update to those the run already has. The
+  hold's annotation doesn't pile up, because a completed run is never updated: a later
+  verdict on the same head is a new run. Two evaluations overlapping on the same open run
+  can still leave a harmless duplicate.
 - A pending run that never gets a verdict (for example, the dispatch failed) stays
   `in_progress` and keeps blocking the merge, which is the fail-safe outcome. The
   next evaluation of that head, from any PR event, completes it.

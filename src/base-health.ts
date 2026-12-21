@@ -109,7 +109,8 @@ export function failingRequiredBaseChecks(
  * Without a declared gate set to intersect, it approximates one: a failing **GitHub
  * Actions** run counts, except a known non-build platform job (the Dependabot job —
  * the #40 false positive this whole change targets), a PR-level gate verdict
- * ({@link isPrGateCheck}) and any non-Actions producer (an external deploy), so a red deploy under green Actions still doesn't wedge the queue.
+ * ({@link isPrGateCheck}) and any non-Actions producer (an external deploy), so a red
+ * deploy under green Actions still doesn't wedge the queue.
  * Coarser than the required-check test, but it keeps a genuinely broken base caught in
  * repos with no queryable ruleset. Callers pass the base tip's checks deduped to the
  * latest run per name (the Checks API `?filter=latest`).

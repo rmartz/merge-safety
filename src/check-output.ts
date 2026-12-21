@@ -10,7 +10,7 @@ import type { CheckOutput } from './lib/check-run.js';
 import type { MergeSafetyDecision } from './merge-safety.js';
 
 const HOLD_EXPLANATION =
-  "merge-safety found nothing broken in this PR's code or CI. This check only stops the PR " +
+  "This check is not reporting anything broken in this PR's code or CI. It only stops the PR " +
   'from merging out of process, before it has been re-tested against what changed on its base. ' +
   'To clear it, update the branch from its base: the new commit gets a fresh evaluation.';
 
