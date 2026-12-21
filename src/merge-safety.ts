@@ -195,7 +195,7 @@ export interface MergeSafetyFacts {
 
 /**
  * `action_required` is a **merge hold**: a finished verdict that blocks the merge
- * although nothing is broken. It is deliberately not `pending` (which agents read as
+ * although this check found nothing broken. It is deliberately not `pending` (which agents read as
  * "CI still running") nor `neutral` (which satisfies a required check). See
  * docs/check-run-contract.md.
  */

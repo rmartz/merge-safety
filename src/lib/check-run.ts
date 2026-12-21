@@ -86,8 +86,8 @@ const STATUS_DESCRIPTION_MAX = 140;
 
 /**
  * The commit-status state for each conclusion. Statuses have no `action_required`, so
- * a merge hold becomes `failure`, the only completed state that blocks the merge; the
- * title in its description says it is a hold.
+ * a merge hold becomes `failure`, which blocks the merge (`error` would say the check
+ * itself broke); the title in its description says it is a hold.
  */
 const STATUS_STATE = {
   success: 'success',

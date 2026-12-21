@@ -335,7 +335,7 @@ export async function runInvalidate(repo: string, args: Args): Promise<void> {
   for (const pr of prs) {
     if (pr.number === args.exclude) continue;
     // 1) Flip to pending immediately — a pending required check blocks auto-merge.
-    //    This stays pending, unlike a merge hold: a verdict really is on its way.
+    //    This stays pending, unlike a merge hold: a new evaluation is being requested.
     //    The evaluate below completes this same run in place (#61).
     await postCheck(
       repo,

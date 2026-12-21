@@ -79,7 +79,7 @@ run does not disturb the gate is covered
 
 ### A merge hold is not a CI failure
 
-A stale PR has nothing to fix. The hold only stops it from merging before it has been
+Being stale is not a fault in the PR. The hold only stops it from merging before it has been
 re-tested against what changed on its base. For a required check GitHub merges only on
 `success`, `neutral`, or `skipped`, so `action_required` blocks the merge as a failure
 does, and `neutral` would not.

@@ -3,8 +3,8 @@
  * title, summary, and (for a merge hold) annotation.
  *
  * A hold blocks the merge with `action_required`, which GitHub and `gh pr checks`
- * group with failures. So its output says, before anything else, that nothing needs
- * fixing and what clears it: a reader (often an agent) must not go looking for a bug.
+ * group with failures. So its output says, before anything else, that this check found
+ * nothing broken and what clears it: a reader (often an agent) must not debug the hold.
  */
 import type { CheckOutput } from './lib/check-run.js';
 import type { MergeSafetyDecision } from './merge-safety.js';
