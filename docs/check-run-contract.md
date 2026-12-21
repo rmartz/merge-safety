@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: The check-run contract
-description: Why the name `merge-safety` is a fleet contract wired into every consumer's required status checks and the auto-merge gate, why renaming it is a coordinated fleet migration rather than a local edit, why the verdict is posted as both a check-run and a commit status, the three verdict states (success, pending, failure) consumers must tell apart, and why a transient API error cancels the run rather than failing it.
+description: Why the name `merge-safety` is a fleet contract wired into every consumer's required status checks and the auto-merge gate, why renaming it is a coordinated fleet migration rather than a local edit, why the verdict is posted as both a check-run and a commit status, the three verdict states (success, merge hold, failure) consumers must tell apart and why a hold is `action_required` rather than pending, and why a transient API error cancels the run rather than failing it.
 tags: [merge-safety, auto-merge, contract, check-run, commit-status]
 ---
 
@@ -49,11 +49,15 @@ deliberate cross-repo project, never a refactor.
 
 The `merge-safety` check-run ends in one of three states:
 
-| State       | Check-run                    | Commit status | Title                                                     | When                                                                              |
-| ----------- | ---------------------------- | ------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| **success** | `completed` / `success`      | `success`     | `No update required`                                      | Safe to merge as-is.                                                              |
-| **pending** | `in_progress`, no conclusion | `pending`     | `Update required`                                         | The PR is stale and nothing else is wrong. A branch update clears it.             |
-| **failure** | `completed` / `failure`      | `failure`     | `Merge conflict`, `Base CI failing`, `Could not evaluate` | Something a branch update alone cannot fix, including staleness combined with it. |
+| State          | Check-run                       | Commit status | Title                                                     | When                                                                              |
+| -------------- | ------------------------------- | ------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **success**    | `completed` / `success`         | `success`     | `No update required`                                      | Safe to merge as-is.                                                              |
+| **merge hold** | `completed` / `action_required` | `failure`     | `Update required: merge hold, not a CI failure`           | The PR is stale and nothing else is wrong. A branch update clears it.             |
+| **failure**    | `completed` / `failure`         | `failure`     | `Merge conflict`, `Base CI failing`, `Could not evaluate` | Something a branch update alone cannot fix, including staleness combined with it. |
+
+Before a verdict, the check can also be **pending** (`in_progress`, status
+`pending`, title `Re-evaluating`): `invalidate` marked the PR after its base moved
+and dispatched its `evaluate`. Pending only ever means that a verdict is coming.
 
 The commit status carries the title as its description, cut to GitHub's
 140-character limit.
@@ -71,27 +75,48 @@ exits `75` (`EX_TEMPFAIL`), which still fails the step. The cancel is
 run does not disturb the gate is covered
 [below](#only-the-named-context-gates--sibling-entries-do-not).
 
-A stale-only PR used to get a red ✗ `failure`
-([#58](https://github.com/rmartz/merge-safety/issues/58)). Being out of date is
-routine and automation clears it, so it now gets a yellow `in_progress` check
-instead. For a required check GitHub merges only on `success`, `neutral`, or
-`skipped`, so an incomplete check still blocks the merge and auto-merge waits on
-it, exactly as a failure would.
+### A merge hold is not a CI failure
 
-**An incomplete `merge-safety` check does not always mean "still evaluating".**
-Two states share `in_progress` (status `pending`), and consumers tell them apart
-by the check-run **title**, which is also the commit status's description:
+A stale PR has nothing to fix. The hold only stops it from merging before it has been
+re-tested against what changed on its base. For a required check GitHub merges only on
+`success`, `neutral`, or `skipped`, so `action_required` blocks the merge as a failure
+does, and `neutral` would not.
 
-- `Re-evaluating`: `invalidate` marked the PR pending after the base moved, and a
-  verdict is on its way.
-- `Update required`: the verdict is in, and it will not change until the PR's
-  branch is updated. Updating the branch creates a new head SHA, which gets a fresh
-  evaluation. Tooling that waits for CI must not wait on this state; the PR also
-  carries the `update required` label.
+GitHub and `gh pr checks` still group `action_required` with failures, and commit
+statuses have no such state, so a hold's status is a plain `failure`. The output
+therefore says what it is wherever a reader may look:
 
-GitHub marks a check-run that stays incomplete for 14 days as `stale`. That is
-harmless here: a stale check still blocks the merge, and updating the branch
-replaces it with a fresh evaluation.
+- The title, and so the status description, contains the exact phrase
+  **`merge hold, not a CI failure`**. The fleet's other gate, `pr-policy`, shares this
+  phrase, so tooling can recognize any hold by it. The `Update required` prefix says
+  which hold it is. Both are part of the contract.
+- The summary opens by saying that nothing in the PR is broken and that updating the
+  branch clears the hold, then lists why the update is needed.
+- A `notice` annotation repeats that. It is attached to the path `.github`, because the
+  Checks API requires a path and this one belongs to no file.
+
+Tooling must neither wait on a hold nor send it to be debugged: update the branch. That
+creates a new head SHA, which gets a fresh evaluation. The PR also carries the
+`update required` label.
+
+The CLI exits `0` for a held PR, so the workflow job stays green and adds no second,
+unexplained red entry.
+
+`Base CI failing` stays a `failure`, since someone has to fix the base, but its output
+says that this PR did not cause it.
+
+### Why a hold is no longer pending
+
+[#58](https://github.com/rmartz/merge-safety/issues/58) made the stale-only verdict an
+incomplete (`in_progress`) check, because a red ✗ made a routine state look broken.
+That was reversed: agents read an incomplete check as "CI still running", so they waited
+for a verdict that had already been given, often until their timeout. Telling the two
+apart needed the title, which every consumer had to know to read. A completed check ends
+the wait everywhere, at the cost of showing as failing, and the wording above covers that
+cost.
+
+Releases before this change left held PRs `in_progress`. The next evaluation of such a
+head [completes that run in place](#one-run-per-head-completed-in-place).
 
 ## The commit status is what the gate relies on
 
@@ -144,6 +169,9 @@ A few details:
   job entries (`merge-safety / Evaluate one PR`) are never touched.
 - It checks every run on the head, not just the latest, so orphans that earlier
   versions left behind are completed the next time the PR is evaluated.
+- GitHub **appends** the annotations in an update to those the run already has, so an
+  update sends the hold's annotation only to a run that has none. Two evaluations
+  overlapping on the same open run can still leave a harmless duplicate.
 - A pending run that never gets a verdict (for example, the dispatch failed) stays
   `in_progress` and keeps blocking the merge, which is the fail-safe outcome. The
   next evaluation of that head, from any PR event, completes it.

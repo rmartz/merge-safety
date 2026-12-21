@@ -101,6 +101,7 @@ export {
   isFailingCiConclusion,
   isGitHubActionsCheck,
   isNonBuildPlatformCheck,
+  isPrGateCheck,
   type BaseCheckRun,
 } from './base-health.js';
 
@@ -195,15 +196,24 @@ export interface MergeSafetyFacts {
 }
 
 /**
- * `pending` is posted as an incomplete (`in_progress`) check-run: it blocks the
- * merge like `failure` but renders as a yellow dot, not a red ✗ (#58).
+ * `action_required` is a **merge hold**: a finished verdict that blocks the merge
+ * although nothing is broken. It is deliberately not `pending` (which agents read as
+ * "CI still running") nor `neutral` (which satisfies a required check). See
+ * docs/check-run-contract.md.
  */
-export type MergeSafetyConclusion = 'success' | 'failure' | 'pending';
+export type MergeSafetyConclusion = 'success' | 'failure' | 'action_required';
+
+/**
+ * The hold's title. Fleet tooling matches the `Update required` prefix and the phrase
+ * `merge hold, not a CI failure`, so both are contract, like the check-run name.
+ */
+export const UPDATE_REQUIRED_TITLE = 'Update required: merge hold, not a CI failure';
 
 export interface MergeSafetyDecision {
   /**
-   * The check-run conclusion: `success` iff safe to merge as-is; `pending` when the
-   * only problem is staleness, which a branch update clears; otherwise `failure`.
+   * The check-run conclusion: `success` iff safe to merge as-is; `action_required`
+   * when the only problem is staleness, which a branch update clears; otherwise
+   * `failure`.
    */
   conclusion: MergeSafetyConclusion;
   /** The PR must be brought current before merge (the staleness axis). */
@@ -214,8 +224,8 @@ export interface MergeSafetyDecision {
   baseUnhealthy: boolean;
   /**
    * Short state phrase for the check-run title — the verdict at a glance. One of
-   * `No update required` / `Update required` / `Merge conflict` / `Base CI
-   * failing` / `Could not evaluate`. The check-run
+   * `No update required` / {@link UPDATE_REQUIRED_TITLE} / `Merge conflict` / `Base
+   * CI failing` / `Could not evaluate`. The check-run
    * *name* stays the stable `merge-safety` (so branch
    * protection can match it); this varies with the outcome instead.
    */
@@ -253,8 +263,8 @@ export function evaluateMergeSafety(facts: MergeSafetyFacts): MergeSafetyDecisio
   if (baseUnhealthy) {
     reasons.push(
       withDetail(
-        "The base branch's CI is failing — only hotfix PRs may merge until it is green " +
-          '(label this PR `hotfix` to override):',
+        "The base branch's CI is failing, which this PR did not cause — only hotfix PRs " +
+          'may merge until it is green (label this PR `hotfix` to override):',
         facts.failingBaseChecks,
       ),
     );
@@ -265,14 +275,14 @@ export function evaluateMergeSafety(facts: MergeSafetyFacts): MergeSafetyDecisio
   reasons.push(...stalenessReasons);
 
   // Split the blocking verdict by what clears it (#58). Staleness alone is routine
-  // and a branch update fixes it, so it holds the PR as `pending` without reading as
-  // broken; everything else needs a person (or the base CI) to act, so it
-  // stays `failure`, including staleness combined with any of those.
+  // and a branch update fixes it, so it is a merge hold; everything else needs a
+  // person (or the base CI) to act, so it stays `failure`, including staleness
+  // combined with any of those.
   const needsAction = facts.hasConflict || baseUnhealthy;
   const conclusion: MergeSafetyConclusion = needsAction
     ? 'failure'
     : needsUpdate
-      ? 'pending'
+      ? 'action_required'
       : 'success';
 
   // A reason may now carry nested detail bullets; the one-line summary takes only
@@ -290,7 +300,7 @@ export function evaluateMergeSafety(facts: MergeSafetyFacts): MergeSafetyDecisio
     : baseUnhealthy
       ? 'Base CI failing'
       : needsUpdate
-        ? 'Update required'
+        ? UPDATE_REQUIRED_TITLE
         : 'No update required';
 
   const add: MergeSafetyLabel[] = [];

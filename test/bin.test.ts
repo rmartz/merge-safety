@@ -179,10 +179,15 @@ describe('runEvaluate', () => {
     await runEvaluate(REPO, 5, evalArgs());
     const check = postedCheck();
     expect(check?.name).toBe(MERGE_SAFETY_CHECK_NAME);
-    // Stale-only → pending (#58): an incomplete run, no conclusion.
-    expect(check?.status).toBe('in_progress');
-    expect(check).not.toHaveProperty('conclusion');
-    expect(check?.output).toMatchObject({ title: 'Update required' });
+    // Stale-only → a completed merge hold, not a run that looks like CI in progress.
+    expect(check?.status).toBe('completed');
+    expect(check?.conclusion).toBe('action_required');
+    expect(check?.output).toMatchObject({
+      title: 'Update required: merge hold, not a CI failure',
+      summary: expect.stringMatching(/^merge-safety found nothing broken/),
+      annotations: [{ annotation_level: 'notice' }],
+    });
+    // The job itself stays green, so the hold is the only red entry.
     expect(process.exitCode).toBe(0);
     // needsUpdate → add 'update required', remove the disjoint 'merge conflict'.
     expect(addLabels).toHaveBeenCalledWith(REPO, 5, ['update required'], expect.anything());
