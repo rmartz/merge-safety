@@ -1,7 +1,8 @@
 /**
  * Posting the `merge-safety` check-run on a head SHA — create-or-update (#61).
  *
- * `invalidate` marks a PR pending with an `in_progress` run, and the dispatched
+ * `invalidate` marks a PR pending with an `in_progress` run (the only post that
+ * leaves one open: every verdict, a merge hold included, completes), and the dispatched
  * `evaluate` then posts the verdict. Creating a fresh run for the verdict left the
  * pending one `in_progress` forever — harmless to the gate (GitHub resolves the
  * required check from the newest run) but an orphan spinning on the PR's checks
@@ -20,24 +21,38 @@
  * check-run is kept, with the identical verdict, for tooling that reads it by name.
  */
 import { MERGE_SAFETY_CHECK_NAME } from '../index.js';
+import type { MergeSafetyConclusion } from '../merge-safety.js';
 import { ghCall } from './github.js';
+
+/** A Checks API annotation, in the API's own field names. */
+export interface CheckAnnotation {
+  path: string;
+  start_line: number;
+  end_line: number;
+  annotation_level: 'notice' | 'warning' | 'failure';
+  title: string;
+  message: string;
+}
 
 export interface CheckOutput {
   title: string;
   summary: string;
+  annotations?: readonly CheckAnnotation[];
 }
 
 /**
- * `pending` posts an incomplete (`in_progress`) run with no conclusion — it blocks
- * auto-merge like `failure` without rendering red. Both invalidate's "Re-evaluating"
- * mark and the stale-only `Update required` verdict (#58) use it.
+ * A verdict's conclusion, or `pending`: an incomplete (`in_progress`) run with no
+ * conclusion, which blocks the merge until a verdict replaces it. Only invalidate's
+ * "Re-evaluating" mark uses `pending`, so it always means an evaluation was requested.
  */
-export type CheckConclusion = 'success' | 'failure' | 'pending';
+export type CheckConclusion = MergeSafetyConclusion | 'pending';
 
 /**
  * The ids of the head SHA's `merge-safety` runs that are not yet completed, or
- * `null` when they cannot be read. `check_name` is an exact match, so workflow-job
- * runs (`merge-safety / Evaluate one PR`) never qualify; `filter=all` (not
+ * `null` when they cannot be read. Only a run with an output title is one this package
+ * posted: the caller's workflow **job** is often named `merge-safety` too, but has no
+ * title. GitHub refuses to let `GITHUB_TOKEN` update a job's run, and adds a failure
+ * annotation to the job for each attempt. `filter=all` (not
  * `latest`) so orphans left by earlier versions are swept up too.
  */
 async function openCheckRunIds(
@@ -53,7 +68,7 @@ async function openCheckRunIds(
         '--paginate',
         `repos/${repo}/commits/${headSha}/check-runs?check_name=${encodeURIComponent(MERGE_SAFETY_CHECK_NAME)}&filter=all`,
         '--jq',
-        '.check_runs[] | select(.status != "completed") | .id',
+        '.check_runs[] | select(.status != "completed" and .output.title != null) | .id',
       ],
     },
     null,
@@ -70,10 +85,20 @@ async function openCheckRunIds(
 const STATUS_DESCRIPTION_MAX = 140;
 
 /**
- * Set the `merge-safety` commit status on `headSha` to mirror the verdict (#73).
- * `pending` maps to the status `pending` state, which blocks the merge exactly like
- * the incomplete check-run, and the title (`Re-evaluating` / `Update required`)
- * rides in the description. When the Actions run URL is known, it becomes the
+ * The commit-status state for each conclusion. Statuses have no `action_required`, so
+ * a merge hold becomes `failure`, which blocks the merge (`error` would say the check
+ * itself broke); the title in its description says it is a hold.
+ */
+const STATUS_STATE = {
+  success: 'success',
+  failure: 'failure',
+  action_required: 'failure',
+  pending: 'pending',
+} as const satisfies Record<CheckConclusion, string>;
+
+/**
+ * Set the `merge-safety` commit status on `headSha` to mirror the verdict (#73), with
+ * the title as its description. When the Actions run URL is known, it becomes the
  * status's details link. A failure is only warned about: the caller may not grant
  * `statuses: write` yet, and the check-run is still posted either way.
  */
@@ -93,7 +118,7 @@ async function postStatus(
     {
       argv: ['gh', 'api', '-X', 'POST', `repos/${repo}/statuses/${headSha}`, '--input', '-'],
       stdin: JSON.stringify({
-        state: conclusion,
+        state: STATUS_STATE[conclusion],
         context: MERGE_SAFETY_CHECK_NAME,
         description: output.title.slice(0, STATUS_DESCRIPTION_MAX),
         ...(runUrl ? { target_url: runUrl } : {}),
@@ -116,6 +141,11 @@ async function postStatus(
  * A failed lookup falls back to creating — the pre-#61 behavior — so an unreadable
  * checks list never costs the PR its verdict. The same verdict is then mirrored to
  * the `merge-safety` commit status (#73).
+ *
+ * GitHub **appends** a PATCH's annotations to the run's existing ones. They don't pile
+ * up, because a completed run is never updated: re-posting a verdict creates a new run.
+ * Two overlapping evaluations that both find the same open run can still leave a
+ * duplicate on it, which is harmless.
  */
 export async function postCheck(
   repo: string,

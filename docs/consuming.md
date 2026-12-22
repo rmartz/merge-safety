@@ -66,6 +66,11 @@ workflow first, or set the check by name through the rulesets API.
 
 ## How the verdict behaves
 
+- **A PR that only needs a branch update shows a merge hold, not a pending check.** It
+  reads `Update required: merge hold, not a CI failure` and appears among the failing
+  checks, but it reports no problem in the PR: update the branch to clear it. A pending
+  `merge-safety` check (`Re-evaluating`) means a new evaluation was requested. See
+  [the check-run contract](check-run-contract.md#a-merge-hold-is-not-a-ci-failure).
 - **Stacked children are re-evaluated when their parent moves — if the caller
   triggers on that push.** `invalidate` fans out over the PRs based on whichever
   branch was pushed, but only for branches the caller's `push:` trigger subscribes
@@ -77,11 +82,12 @@ workflow first, or set the check by name through the rulesets API.
   `evaluate` reads that set from `GET /repos/{repo}/rules/branches/{branch}`; if it
   can't (no ruleset, transient error), it falls back to a coarser heuristic — a
   failing GitHub Actions run blocks, minus the Dependabot job and non-Actions
-  deploys. A push-time re-evaluation sees base CI still _pending_, so the caller's
-  `check_suite: [completed]` trigger is what re-holds already-cleared PRs once the
-  base goes red and releases them when it goes green. It does not loop: the
-  fan-out's own runs use `GITHUB_TOKEN`, whose activity GitHub does not let
-  trigger a further `check_suite` run.
+  deploys. On a stacked PR, the parent PR's own `pr-policy` and `merge-safety`
+  verdicts don't count, only its other checks. A push-time re-evaluation sees base CI
+  still _pending_, so the caller's `check_suite: [completed]` trigger is what re-holds
+  already-cleared PRs once the base goes red and releases them when it goes green. It
+  does not loop: the fan-out's own runs use `GITHUB_TOKEN`, whose activity GitHub does
+  not let trigger a further `check_suite` run.
 - **A re-run recovers automatically.** Re-running failed base CI to green fires a
   second `check_suite: completed`; each PR re-reads the base tip with
   `?filter=latest` and is released. The exception: a re-run initiated by
@@ -90,8 +96,8 @@ workflow first, or set the check by name through the rulesets API.
 - **`hotfix` is the base-health escape hatch.** While the base's CI is failing,
   every open PR fails the `merge-safety` check **except** one labelled `hotfix`,
   so the fix for a broken base can still merge. The check-run reads
-  `Base CI failing`, lists the failing base checks, and names the override, so the
-  reason is visible at the point of failure.
+  `Base CI failing`, says the PR did not cause it, lists the failing base checks, and
+  names the override, so the reason is visible at the point of failure.
 - **`hotfix` also exempts a CI PR from being forced current.** A CI PR (`ci`-typed,
   or changing `.github/workflows/**` / `.github/actions/**`) is normally held until
   current with its base, so a CI guard is re-tested against the latest base. A

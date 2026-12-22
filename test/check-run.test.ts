@@ -9,7 +9,22 @@ const { postCheck } = await import('../src/lib/check-run.js');
 const { MERGE_SAFETY_CHECK_NAME } = await import('../src/index.js');
 
 const REPO = 'o/r';
-const OUTPUT = { title: 'Update required', summary: 'rebase' };
+const OUTPUT = { title: 'No update required', summary: 'fine' };
+const HOLD_TITLE = 'Update required: merge hold, not a CI failure';
+const HOLD = {
+  title: HOLD_TITLE,
+  summary: 'update the branch',
+  annotations: [
+    {
+      path: '.github',
+      start_line: 1,
+      end_line: 1,
+      annotation_level: 'notice' as const,
+      title: HOLD_TITLE,
+      message: 'update the branch',
+    },
+  ],
+};
 
 type Call = { argv: string[]; stdin?: string };
 const calls = (): Call[] => ghCall.mock.calls.map(([primary]) => primary as Call);
@@ -50,7 +65,11 @@ describe('postCheck', () => {
     expect(argv.join(' ')).toContain(
       `repos/o/r/commits/headsha/check-runs?check_name=${MERGE_SAFETY_CHECK_NAME}&filter=all`,
     );
-    expect(argv.join(' ')).toContain('select(.status != "completed")');
+    // A run without an output title is the caller's own Actions job, which GitHub won't
+    // let us update (it adds a failure annotation to the job instead).
+    expect(argv.at(-1)).toBe(
+      '.check_runs[] | select(.status != "completed" and .output.title != null) | .id',
+    );
   });
 
   it('completes the pending run in place instead of creating a sibling (#61)', async () => {
@@ -123,6 +142,17 @@ describe('postCheck', () => {
     expect(posts()).toHaveLength(0);
   });
 
+  it('completes a run left in_progress (by invalidate or an earlier release) as a hold', async () => {
+    respond('7\n');
+    await postCheck(REPO, 'headsha', HOLD, 'action_required');
+    expect(posts()).toHaveLength(0);
+    expect(JSON.parse(patches()[0]!.stdin!)).toMatchObject({
+      status: 'completed',
+      conclusion: 'action_required',
+      output: HOLD,
+    });
+  });
+
   it('ignores malformed lookup lines', async () => {
     respond('not-an-id\n\n0\n5\n');
     await postCheck(REPO, 'headsha', OUTPUT, 'success');
@@ -158,7 +188,13 @@ describe('postCheck commit status', () => {
     expect(statuses()).toHaveLength(1);
   });
 
-  it('carries the pending title so Re-evaluating and Update required stay distinct', async () => {
+  it('mirrors a hold as failure, since statuses have no action_required', async () => {
+    respond('');
+    await postCheck(REPO, 'headsha', HOLD, 'action_required');
+    expect(statusBody()).toMatchObject({ state: 'failure', description: HOLD_TITLE });
+  });
+
+  it('carries the title of the pending mark', async () => {
     respond('');
     await postCheck(REPO, 'headsha', { title: 'Re-evaluating', summary: '…' }, 'pending');
     expect(statusBody()).toMatchObject({ state: 'pending', description: 'Re-evaluating' });

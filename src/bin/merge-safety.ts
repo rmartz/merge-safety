@@ -15,6 +15,7 @@ import {
   removeLabel,
   GhTransientError,
 } from '../lib/github.js';
+import { checkOutput } from '../check-output.js';
 import { postCheck } from '../lib/check-run.js';
 import { abandonRunAsCancelled, EXIT_TRANSIENT } from '../lib/cancel-run.js';
 import { isMergeSafetyCommand, type MergeSafetyCommand } from '../index.js';
@@ -294,16 +295,9 @@ export async function runEvaluate(repo: string, pr: number, args: Args): Promise
   // for the ungatherable error above, so a caller can tell "must update" from "broke".
   if (args.json) return emitDecisionJson(decision, false);
 
-  const detail = decision.reasons.length
-    ? decision.reasons.map((r) => `- ${r}`).join('\n')
-    : decision.summary;
-  await postCheck(
-    repo,
-    meta.headSha,
-    { title: decision.title, summary: `${decision.summary}\n\n${detail}` },
-    decision.conclusion,
-    args.cwd,
-  );
+  // A blocking verdict still exits 0: the posted check carries it, and a failed job
+  // would add a second, unexplained red entry beside it.
+  await postCheck(repo, meta.headSha, checkOutput(decision), decision.conclusion, args.cwd);
   await reconcileLabels(repo, pr, decision.labels.add, decision.labels.remove, args.cwd);
   console.log(`#${pr}: ${decision.conclusion} — ${decision.summary}`);
 }
@@ -341,6 +335,7 @@ export async function runInvalidate(repo: string, args: Args): Promise<void> {
   for (const pr of prs) {
     if (pr.number === args.exclude) continue;
     // 1) Flip to pending immediately — a pending required check blocks auto-merge.
+    //    This stays pending, unlike a merge hold: a new evaluation is being requested.
     //    The evaluate below completes this same run in place (#61).
     await postCheck(
       repo,
