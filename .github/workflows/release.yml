@@ -66,7 +66,7 @@ permissions:
 jobs:
   release:
     if: github.event_name == 'push'
-    uses: rmartz/semantic-release-ci/.github/workflows/semantic-release.yml@f7cda2864ca0ae134143a24daec4ccc825799b0b # v6.0.1
+    uses: rmartz/semantic-release-ci/.github/workflows/semantic-release.yml@d7cdd33e565a8dea9dd187f656422440ebae4cbe # v6.0.2
     with:
       # Build dist/ before the `prepare`-step `npm publish` packs it; the shared
       # workflow installs this repo's dependencies (pnpm, frozen lockfile) first.
